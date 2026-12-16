@@ -1,0 +1,120 @@
+{
+  "name": "Horizon - Remise de palier",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "a1b2c3d4-0001-4000-8000-000000000001",
+      "name": "Lancer manuellement",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://YOUR-ORG.my.salesforce.com/services/data/v62.0/query",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "SELECT Id, QuoteId, Quote.Name, Product2.Name, Quantity, UnitPrice, Discount, TotalPrice FROM QuoteLineItem WHERE Discount = null"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0002-4000-8000-000000000002",
+      "name": "Lire lignes sans remise",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [240, 0],
+      "credentials": {
+        "oAuth2Api": {
+          "id": "",
+          "name": "Salesforce Horizon"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Paliers de remise par quantité : À ADAPTER à ta grille Horizon\n// min = quantité minimale (incluse), remise = pourcentage\nconst PALIERS = [\n  { min: 100, remise: 12 },\n  { min: 50,  remise: 8 },\n  { min: 10,  remise: 5 },\n  { min: 0,   remise: 0 }\n];\n\nconst out = [];\nfor (const item of $input.all()) {\n  for (const r of (item.json.records || [])) {\n    const qte = Number(r.Quantity) || 0;\n    const palier = PALIERS.find(p => qte >= p.min);\n    const remise = palier ? palier.remise : 0;\n    if (remise > 0) {\n      out.push({ json: {\n        Id: r.Id,\n        devis: r.Quote ? r.Quote.Name : r.QuoteId,\n        produit: r.Product2 ? r.Product2.Name : '',\n        quantite: qte,\n        prixUnitaire: r.UnitPrice,\n        remise: remise\n      }});\n    }\n  }\n}\nreturn out;"
+      },
+      "id": "a1b2c3d4-0003-4000-8000-000000000003",
+      "name": "Calculer palier",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 0]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ 'https://YOUR-ORG.my.salesforce.com/services/data/v62.0/sobjects/QuoteLineItem/' + $json.Id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ Discount: $json.remise }) }}",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0004-4000-8000-000000000004",
+      "name": "Ecrire remise sur la ligne",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [720, 0],
+      "credentials": {
+        "oAuth2Api": {
+          "id": "",
+          "name": "Salesforce Horizon"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://YOUR-ORG.my.salesforce.com/services/data/v62.0/query",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ \"SELECT Id, Quote.Name, Product2.Name, Quantity, UnitPrice, Discount, TotalPrice FROM QuoteLineItem WHERE Id = '\" + $('Calculer palier').item.json.Id + \"'\" }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0005-4000-8000-000000000005",
+      "name": "Controler prix net",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [960, 0],
+      "credentials": {
+        "oAuth2Api": {
+          "id": "",
+          "name": "Salesforce Horizon"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Lancer manuellement": {
+      "main": [[{ "node": "Lire lignes sans remise", "type": "main", "index": 0 }]]
+    },
+    "Lire lignes sans remise": {
+      "main": [[{ "node": "Calculer palier", "type": "main", "index": 0 }]]
+    },
+    "Calculer palier": {
+      "main": [[{ "node": "Ecrire remise sur la ligne", "type": "main", "index": 0 }]]
+    },
+    "Ecrire remise sur la ligne": {
+      "main": [[{ "node": "Controler prix net", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {},
+  "pinData": {}
+}

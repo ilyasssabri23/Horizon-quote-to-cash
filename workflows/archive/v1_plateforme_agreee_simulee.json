@@ -1,0 +1,76 @@
+{
+  "name": "Horizon - Plateforme Agreee (simulee)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pa-simulee",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "c0000001-0000-4000-8000-000000000001",
+      "name": "Recevoir facture",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "5f1c2b7e-8a7d-4c1e-9d55-2a1f0c3e7b11"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Plateforme agreee SIMULEE : controle les mentions obligatoires de la facture\n// (version simplifiee de la reforme 2026, a des fins de demonstration)\nconst f = $json.body || {};\nconst erreurs = [];\nconst neuf = s => /^\\d{9}$/.test(String(s || ''));\nconst v = f.vendeur || {}, a = f.acheteur || {};\n\nif (!f.numero) erreurs.push('Numero de facture manquant');\nif (!f.dateEmission) erreurs.push(\"Date d'emission manquante\");\nif (!neuf(v.siren)) erreurs.push('SIREN vendeur invalide');\nif (!v.tva) erreurs.push('TVA vendeur manquante');\nif (!neuf(a.siren)) erreurs.push('SIREN acheteur invalide');\nif (a.statutSiren !== 'Actif') erreurs.push('Acheteur non verifie actif a l INSEE (' + (a.statutSiren || 'non verifie') + ')');\nif (!a.tva) erreurs.push('TVA intracommunautaire acheteur manquante');\nconst fac = a.adresseFacturation || {};\nif (!fac.rue || !fac.codePostal || !fac.ville) erreurs.push('Adresse de facturation incomplete');\nconst liv = f.adresseLivraison || {};\nif (!liv.rue || !liv.codePostal || !liv.ville) erreurs.push('Adresse de livraison manquante (mention obligatoire 2026)');\nif (!f.categorieOperation) erreurs.push(\"Categorie d'operation manquante (biens / services)\");\nif (!Array.isArray(f.lignes) || f.lignes.length === 0) erreurs.push('Aucune ligne de facture');\nconst t = f.totaux || {};\nif (Math.abs((t.ht || 0) + (t.tva || 0) - (t.ttc || 0)) > 0.01) erreurs.push('Totaux incoherents (HT + TVA <> TTC)');\n\nconst ok = erreurs.length === 0;\nreturn [{ json: {\n  statut: ok ? 'Déposée' : 'Rejetée',\n  motif: ok ? null : erreurs.join(' ; ').substring(0, 255),\n  idPA: ok ? 'PA-' + Date.now() : null,\n  recuLe: new Date().toISOString()\n}}];"
+      },
+      "id": "c0000001-0000-4000-8000-000000000002",
+      "name": "Controler mentions obligatoires",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "c0000001-0000-4000-8000-000000000003",
+      "name": "Repondre statut",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        480,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Recevoir facture": {
+      "main": [
+        [
+          {
+            "node": "Controler mentions obligatoires",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Controler mentions obligatoires": {
+      "main": [
+        [
+          {
+            "node": "Repondre statut",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "pinData": {}
+}

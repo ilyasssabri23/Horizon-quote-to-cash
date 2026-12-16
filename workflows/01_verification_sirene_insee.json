@@ -1,0 +1,196 @@
+{
+  "name": "Horizon - Verification SIRENE",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "b0000001-0000-4000-8000-000000000001",
+      "name": "Lancer manuellement",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://YOUR-ORG.my.salesforce.com/services/data/v62.0/query",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "SELECT Id, Name, SIREN__c FROM Account WHERE SIREN__c != null AND SIREN_Verifie_Le__c = null"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b0000001-0000-4000-8000-000000000002",
+      "name": "Lire comptes a verifier",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        0
+      ],
+      "credentials": {
+        "oAuth2Api": {
+          "id": "",
+          "name": "Salesforce Horizon"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Un item par compte a verifier\nconst out = [];\nfor (const item of $input.all()) {\n  for (const r of (item.json.records || [])) {\n    out.push({ json: { accountId: r.Id, compte: r.Name, siren: String(r.SIREN__c).replace(/\\s/g, '') } });\n  }\n}\nreturn out;"
+      },
+      "id": "b0000001-0000-4000-8000-000000000003",
+      "name": "Preparer comptes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://api.insee.fr/api-sirene/3.11/siren/' + $json.siren }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 2100
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "b0000001-0000-4000-8000-000000000004",
+      "name": "Interroger INSEE SIRENE",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "INSEE Sirene"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Traduit la reponse INSEE en champs Salesforce\nconst compte = $('Preparer comptes').item.json;\nconst code = $json.statusCode;\nconst body = $json.body || {};\n\n// TVA intracommunautaire FR : cle = (12 + 3 * (SIREN mod 97)) mod 97\nfunction tvaFR(siren) {\n  const cle = (12 + 3 * (Number(siren) % 97)) % 97;\n  return 'FR' + String(cle).padStart(2, '0') + siren;\n}\n\nlet champs;\nif (code === 200 && body.uniteLegale) {\n  const u = body.uniteLegale;\n  const p = (u.periodesUniteLegale || [])[0] || {};\n  const nom = p.denominationUniteLegale\n    || [u.prenom1UniteLegale, p.nomUniteLegale].filter(Boolean).join(' ')\n    || 'Non diffusible';\n  champs = {\n    Raison_Sociale_INSEE__c: nom.substring(0, 255),\n    Statut_SIREN__c: p.etatAdministratifUniteLegale === 'A' ? 'Actif' : 'Cessé',\n    Code_NAF__c: p.activitePrincipaleUniteLegale || null,\n    TVA_Intracom__c: tvaFR(compte.siren)\n  };\n} else if (code === 404) {\n  champs = { Raison_Sociale_INSEE__c: null, Statut_SIREN__c: 'Introuvable', Code_NAF__c: null, TVA_Intracom__c: null };\n} else {\n  // 401 cle invalide, 429 quota depasse, 5xx INSEE indisponible : on n'ecrit rien\n  throw new Error('INSEE a repondu ' + code + ' pour le SIREN ' + compte.siren + ' (' + compte.compte + ')');\n}\nchamps.SIREN_Verifie_Le__c = new Date().toISOString();\nreturn { json: { accountId: compte.accountId, compte: compte.compte, siren: compte.siren, champs } };"
+      },
+      "id": "b0000001-0000-4000-8000-000000000005",
+      "name": "Traduire resultat",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ 'https://YOUR-ORG.my.salesforce.com/services/data/v62.0/sobjects/Account/' + $json.accountId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.champs) }}",
+        "options": {}
+      },
+      "id": "b0000001-0000-4000-8000-000000000006",
+      "name": "Ecrire sur le compte",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        0
+      ],
+      "credentials": {
+        "oAuth2Api": {
+          "id": "",
+          "name": "Salesforce Horizon"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Lancer manuellement": {
+      "main": [
+        [
+          {
+            "node": "Lire comptes a verifier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lire comptes a verifier": {
+      "main": [
+        [
+          {
+            "node": "Preparer comptes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparer comptes": {
+      "main": [
+        [
+          {
+            "node": "Interroger INSEE SIRENE",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Interroger INSEE SIRENE": {
+      "main": [
+        [
+          {
+            "node": "Traduire resultat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Traduire resultat": {
+      "main": [
+        [
+          {
+            "node": "Ecrire sur le compte",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "pinData": {}
+}

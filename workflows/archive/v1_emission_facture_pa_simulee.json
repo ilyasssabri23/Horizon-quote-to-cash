@@ -1,0 +1,239 @@
+{
+  "name": "Horizon - Emission facture electronique",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "d0000001-0000-4000-8000-000000000001",
+      "name": "Lancer manuellement",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://YOUR-ORG.my.salesforce.com/services/data/v62.0/query",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "SELECT Id, OrderNumber, EffectiveDate, TotalAmount, Account.Raison_Sociale_INSEE__c, Account.Name, Account.SIREN__c, Account.TVA_Intracom__c, Account.Statut_SIREN__c, BillingStreet, BillingPostalCode, BillingCity, BillingCountry, ShippingStreet, ShippingPostalCode, ShippingCity, ShippingCountry, BillToContact.Email, (SELECT Product2.Name, Product2.ProductCode, Quantity, UnitPrice, TotalPrice FROM OrderItems) FROM Order WHERE Status = 'Activated' AND (Statut_Facture_Electronique__c = null OR Statut_Facture_Electronique__c = 'Rejetée')"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d0000001-0000-4000-8000-000000000002",
+      "name": "Lire commandes a facturer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        0
+      ],
+      "credentials": {
+        "oAuth2Api": {
+          "id": "",
+          "name": "Salesforce Horizon"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Construit une facture electronique structuree par commande activee\n// Vendeur : entreprise FICTIVE Horizon (identifiants de demonstration)\nconst VENDEUR = { nom: 'Horizon Gaz Industriels SAS (fictif)', siren: '000000000', tva: 'FR00000000000' };\nconst TAUX_TVA = 0.20;\nconst r2 = n => Math.round(n * 100) / 100;\n\nconst out = [];\nfor (const item of $input.all()) {\n  for (const o of (item.json.records || [])) {\n    const acc = o.Account || {};\n    const lignes = ((o.OrderItems && o.OrderItems.records) || []).map(l => {\n      const brut = l.Quantity * l.UnitPrice;\n      return {\n        produit: l.Product2 ? l.Product2.Name : '',\n        code: l.Product2 ? l.Product2.ProductCode : '',\n        quantite: l.Quantity,\n        prixUnitaireHT: l.UnitPrice,\n        remisePct: brut ? r2((1 - l.TotalPrice / brut) * 100) : 0,\n        montantHT: r2(l.TotalPrice)\n      };\n    });\n    const ht = r2(lignes.reduce((s, l) => s + l.montantHT, 0));\n    const tva = r2(ht * TAUX_TVA);\n    out.push({ json: {\n      orderId: o.Id,\n      facture: {\n        numero: 'FAC-2026-' + o.OrderNumber,\n        dateEmission: new Date().toISOString().substring(0, 10),\n        categorieOperation: 'Livraison de biens',\n        vendeur: VENDEUR,\n        acheteur: {\n          nom: acc.Raison_Sociale_INSEE__c || acc.Name,\n          siren: acc.SIREN__c,\n          tva: acc.TVA_Intracom__c,\n          statutSiren: acc.Statut_SIREN__c,\n          email: o.BillToContact ? o.BillToContact.Email : null,\n          adresseFacturation: { rue: o.BillingStreet, codePostal: o.BillingPostalCode, ville: o.BillingCity, pays: o.BillingCountry }\n        },\n        adresseLivraison: { rue: o.ShippingStreet, codePostal: o.ShippingPostalCode, ville: o.ShippingCity, pays: o.ShippingCountry },\n        lignes,\n        totaux: { ht, tauxTva: TAUX_TVA * 100, tva, ttc: r2(ht + tva) }\n      }\n    }});\n  }\n}\nreturn out;"
+      },
+      "id": "d0000001-0000-4000-8000-000000000003",
+      "name": "Construire facture",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:5678/webhook/pa-simulee",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.facture) }}",
+        "options": {}
+      },
+      "id": "d0000001-0000-4000-8000-000000000004",
+      "name": "Envoyer a la PA",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Prepare la mise a jour de la commande a partir de la reponse de la PA\nconst src = $('Construire facture').item.json;\nreturn { json: {\n  orderId: src.orderId,\n  numero: src.facture.numero,\n  statut: $json.statut,\n  motif: $json.motif,\n  champs: {\n    Statut_Facture_Electronique__c: $json.statut,\n    Numero_Facture__c: src.facture.numero,\n    Motif_Rejet__c: $json.motif || null,\n    Date_Emission_Facture__c: new Date().toISOString()\n  }\n}};"
+      },
+      "id": "d0000001-0000-4000-8000-000000000005",
+      "name": "Preparer mise a jour",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ 'https://YOUR-ORG.my.salesforce.com/services/data/v62.0/sobjects/Order/' + $json.orderId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.champs) }}",
+        "options": {}
+      },
+      "id": "d0000001-0000-4000-8000-000000000006",
+      "name": "Ecrire statut sur la commande",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        0
+      ],
+      "credentials": {
+        "oAuth2Api": {
+          "id": "",
+          "name": "Salesforce Horizon"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Ne garde que les factures rejetees, pour alerter l'equipe facturation\nreturn $('Preparer mise a jour').all().filter(i => i.json.statut === 'Rejetée');"
+      },
+      "id": "d0000001-0000-4000-8000-000000000007",
+      "name": "Garder les rejets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://YOUR-ORG.my.salesforce.com/services/data/v62.0/sobjects/Task",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ WhatId: $json.orderId, Subject: 'Facture ' + $json.numero + ' rejetee par la PA', Description: $json.motif, Priority: 'High', Status: 'Not Started', ActivityDate: new Date().toISOString().substring(0,10) }) }}",
+        "options": {}
+      },
+      "id": "d0000001-0000-4000-8000-000000000008",
+      "name": "Alerter equipe facturation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        0
+      ],
+      "credentials": {
+        "oAuth2Api": {
+          "id": "",
+          "name": "Salesforce Horizon"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Lancer manuellement": {
+      "main": [
+        [
+          {
+            "node": "Lire commandes a facturer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lire commandes a facturer": {
+      "main": [
+        [
+          {
+            "node": "Construire facture",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Construire facture": {
+      "main": [
+        [
+          {
+            "node": "Envoyer a la PA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Envoyer a la PA": {
+      "main": [
+        [
+          {
+            "node": "Preparer mise a jour",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparer mise a jour": {
+      "main": [
+        [
+          {
+            "node": "Ecrire statut sur la commande",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ecrire statut sur la commande": {
+      "main": [
+        [
+          {
+            "node": "Garder les rejets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Garder les rejets": {
+      "main": [
+        [
+          {
+            "node": "Alerter equipe facturation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "pinData": {}
+}
