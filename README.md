@@ -13,16 +13,17 @@ Horizon est une ETI fictive qui vend des bouteilles de gaz industriel. Depuis le
 - **Salesforce porte toute la logique métier, en natif** : Discount, Approval Process, Validation Rules, Order, Reports et Dashboard.
 - **n8n ne sert que d'intégration avec l'extérieur** : l'API Sirene de l'INSEE et la plateforme agréée SuperPDP.
 
-## Le flow en 6 étapes
+## Le flow en 7 étapes
 
 | # | Étape | Outil | Ce qui se passe |
 | --- | --- | --- | --- |
 | 1 | Account vérifié à l'INSEE | n8n | Lit les Accounts non vérifiés (SOQL), interroge l'API Sirene 3.11, écrit raison sociale, `Statut_SIREN__c` (Actif / Cessé / Introuvable), code NAF, TVA intracommunautaire |
-| 2 | Discount automatique par palier | Salesforce | Before-save Record-Triggered Flow sur Quote Line Item + Custom Metadata Type `Grille_Remise_Volume__mdt` : 10 → 5 %, 50 → 8 %, 100 → 12 % |
+| 2 | Discount automatique par palier | Salesforce | Before-save Record-Triggered Flow sur Quote Line Item + Custom Metadata Type `Grille_Remise_Volume__mdt` : 10 → 5 %, 50 → 8 %, 100 → 12 % (Flow, et non Pricing Procedure : voir Limites) |
 | 3 | Contrôles avant Accepted | Salesforce | Approval Process au-delà de 15 % ; Validation Rule : pas de Quote en Accepted si l'Account n'est pas Actif à l'INSEE |
 | 4 | Order créé et activé | Salesforce Revenue Cloud | Create Order depuis le Quote ; activation impossible sans Billing Address, Shipping Address et Bill To Contact |
-| 5 | Facture électronique déposée | n8n + SuperPDP | Construit la facture, la convertit au format CII (EN 16931), la dépose sur la plateforme agréée en sandbox |
+| 5 | Facture électronique déposée | n8n + SuperPDP | Construit la facture à partir de l'Order (lignes, Discount, TVA, totaux), la convertit au format CII (EN 16931), la dépose sur la plateforme agréée en sandbox, qui contrôle le format, les mentions et le destinataire |
 | 6 | Statut renvoyé sur l'Order | n8n → Salesforce | Lit les statuts officiels fr:200 → fr:203, met à jour l'Order ; un rejet crée une Task pour l'équipe facturation |
+| 7 | Pilotage | Salesforce | Dashboard de 6 graphiques : factures par statut, Accounts par Statut SIREN, Discounts par palier, Quotes par Status, montants des Quotes et des Orders par statut de facture |
 
 **Exemple de bout en bout :** 60 bouteilles d'argon à 54,29 € → Discount 8 % (palier 2) → 2 996,81 € HT → Order 00000121 → facture FAC-2026-00000121, 3 596,17 € TTC, déposée puis reçue par l'acheteur de test.
 
@@ -58,15 +59,20 @@ captures/                                    captures d'écran de la démo
 
 ## Limites assumées
 
-- Le Volume Discount natif (Pricing Procedure, Decision Tables) ne s'appliquait pas en Developer Edition, faute de Product Selling Model : la grille passe par un Flow et un Custom Metadata Type.
-- La facture est construite par n8n à partir de l'Order ; en production, elle viendrait de Revenue Cloud Billing.
+- **Discount :** la remise par paliers est un Record-Triggered Flow avec un Custom Metadata Type, **pas une Pricing Procedure**. Le Volume Discount natif (Pricing Procedure, Decision Tables) ne s'appliquait pas dans cette Developer Edition, faute de Product Selling Model sur les produits.
+- **Facture :** elle est construite par n8n à partir de l'Order. Revenue Cloud Billing est disponible en Developer Edition, mais n'a pas été configuré : **choix de périmètre**, le projet se concentre sur la qualité de la donnée et la plateforme agréée.
+- **Sandbox SuperPDP :** la plateforme n'accepte que ses entreprises de test. La facture déposée garde donc le vendeur et l'acheteur de test fournis par SuperPDP ; les lignes, le Discount, la TVA, les totaux et le numéro viennent de l'Order Salesforce. En production, l'acheteur serait identifié par son SIREN vérifié à l'INSEE.
+- **Filtre d'émission :** le workflow facture les Orders dont l'Account a un SIREN, sans vérifier qu'il est Actif (la Validation Rule bloque déjà le Quote en amont).
 - n8n tourne en local, avec un déclenchement manuel.
 
 ## Évolutions pour la production
 
-- Pricing Procedure et Decision Table de volume natives.
+- Pricing Procedure et Decision Table de volume natives, à la place du Flow.
 - Déclenchement par Platform Event à l'activation de l'Order ; middleware hébergé.
-- Revenue Cloud Billing et la plateforme agréée choisie par le client.
+- Revenue Cloud Billing pour générer la facture (Billing Schedule, puis Invoice) ; n8n, MuleSoft ou un connecteur de la plateforme uniquement pour la transmission à la plateforme agréée choisie par le client.
+- Second filet de sécurité dans le workflow d'émission : `AND Account.Statut_SIREN__c = 'Actif'`.
+- Nouvelles mentions obligatoires de la réforme dans la facture : SIREN du client, adresse de livraison si différente, catégorie de l'opération (biens, services ou mixte).
+- OmniStudio : FlexCard pour afficher le statut INSEE sur l'Account, Integration Procedures pour les appels à l'INSEE et à la plateforme agréée.
 - Revérification périodique du SIREN ; suivi des statuts jusqu'à l'encaissement (fr:212).
 
 ## Données
