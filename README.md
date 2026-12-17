@@ -6,7 +6,7 @@ Projet personnel de démonstration : sécuriser la donnée dès le **Quote**, po
 
 Horizon est une ETI fictive qui vend des bouteilles de gaz industriel. Depuis le 1er septembre 2026, la réception de factures électroniques est obligatoire pour toutes les entreprises, et leur émission l'est pour les grandes entreprises et les ETI. Une facture rejetée par la plateforme agréée (SIREN faux, adresse incomplète) est une facture encaissée en retard. Ce projet contrôle la donnée en amont, dans le CRM.
 
-![Dashboard](captures/15_dashboard_quote_to_cash.png) 
+![Dashboard](captures/15_dashboard_6_graphiques.png) 
 
 ## Principe
 
